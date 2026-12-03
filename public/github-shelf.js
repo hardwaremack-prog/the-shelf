@@ -109,9 +109,11 @@
     const owners = new Set(data.repos.map(x => x.owner.toLowerCase()));
     return `
       <div class="file-card gh-card" data-i="${i}">
-        <div class="file-icon gh-icon" style="--cat-color:${langColor(r.language)}">
-          <span>${esc(initials(r.name))}</span>
+        <div class="file-icon gh-icon${r.thumbUrl ? ' gh-has-thumb' : ''}" style="--cat-color:${langColor(r.language)}">
+          ${r.thumbUrl ? `<img src="${esc(r.thumbUrl)}" alt="" loading="lazy">` : `<span>${esc(initials(r.name))}</span>`}
           ${r.language ? `<span class="gh-lang">${esc(r.language)}</span>` : ''}
+          ${data.canEdit !== false ? `<button class="thumb-set-btn gh-thumb-btn" data-i="${i}" title="${r.thumbSource === 'custom' ? 'Change or reset this picture' : 'Choose a picture for this repo (or drop one on the card)'}">&#128444;</button>` : ''}
+          <div class="thumb-drop-hint">Drop to use this picture</div>
         </div>
         <div class="file-name">${esc(r.name)}${r.private ? ' <span class="gh-tag">private</span>' : ''}${r.archived ? ' <span class="gh-tag">archived</span>' : ''}</div>
         ${r.description ? `<div class="gh-desc">${esc(r.description)}</div>` : ''}
@@ -181,6 +183,50 @@
     el('#ghSort').onchange = e => { ui.sort = e.target.value; render(); };
     el('#ghSettingsBtn').onclick = openSettings;
     content.querySelectorAll('.gh-readme').forEach(b => b.onclick = () => openReadme(data.repos[+b.dataset.i]));
+    content.querySelectorAll('.gh-thumb-btn').forEach(b => b.onclick = e => { e.stopPropagation(); thumbMenu(data.repos[+b.dataset.i]); });
+    content.querySelectorAll('.gh-card').forEach(card => {
+      const repo = data.repos[+card.dataset.i];
+      card.addEventListener('dragover', e => { if ([...e.dataTransfer.types].includes('Files')) { e.preventDefault(); card.classList.add('thumb-drop-over'); } });
+      card.addEventListener('dragleave', e => { if (!card.contains(e.relatedTarget)) card.classList.remove('thumb-drop-over'); });
+      card.addEventListener('drop', e => {
+        card.classList.remove('thumb-drop-over');
+        const f = [...e.dataTransfer.files].find(x => /^image\//.test(x.type));
+        if (!f) return;
+        e.preventDefault();
+        setThumb(repo, f);
+      });
+    });
+  }
+
+  // ---- pictures ----
+  async function setThumb(repo, file) {
+    if (!/^image\/(png|jpeg|gif|webp|avif)$/.test(file.type)) { alert('Use a PNG, JPG, GIF, WebP or AVIF picture.'); return; }
+    const res = await fetch(`/api/github/thumb/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`, { method: 'PUT', headers: { 'Content-Type': file.type }, body: file });
+    const j = await res.json().catch(() => ({}));
+    if (!res.ok) { alert(j.error || 'Couldn\u2019t save the picture.'); return; }
+    refresh(true);
+  }
+  function pickThumb(repo) {
+    const input = document.createElement('input');
+    input.type = 'file'; input.accept = 'image/png,image/jpeg,image/gif,image/webp,image/avif';
+    input.onchange = () => { if (input.files[0]) setThumb(repo, input.files[0]); };
+    input.click();
+  }
+  function thumbMenu(repo) {
+    if (repo.thumbSource !== 'custom') { pickThumb(repo); return; }
+    const back = modal(`
+      <div class="modal-head"><h3>${esc(repo.name)} picture</h3><button class="icon-btn" data-close>&times;</button></div>
+      <div class="export-choices">
+        <button class="export-choice" data-act="pick"><span class="export-choice-title">Choose a different picture</span><span class="export-choice-sub">Or drop one straight onto the card</span></button>
+        <button class="export-choice" data-act="reset"><span class="export-choice-title">Go back to the automatic one</span><span class="export-choice-sub">A screenshot from the repo, or GitHub\u2019s preview card</span></button>
+      </div>`);
+    back.querySelector('[data-act=pick]').onclick = () => { back.remove(); pickThumb(repo); };
+    back.querySelector('[data-act=reset]').onclick = async () => {
+      back.remove();
+      const res = await fetch(`/api/github/thumb/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}`, { method: 'DELETE' });
+      if (!res.ok) { const j = await res.json().catch(() => ({})); alert(j.error || 'Couldn\u2019t reset it.'); }
+      refresh(true);
+    };
   }
 
   // ---- README viewer (a small, safe Markdown reader: text is escaped first) ----

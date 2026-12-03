@@ -52,6 +52,21 @@ module.exports = function mountGithubShelf(app, deps) {
   const keyOf = (owner, name) => `${owner}/${name}`.toLowerCase();
   const zipPath = (owner, name) => path.join(MIRROR_ROOT, owner, `${name}.zip`);
   const siteDir = (owner, name) => path.join(MIRROR_ROOT, owner, '.sites', name);
+  const thumbDir = owner => path.join(MIRROR_ROOT, owner, '.thumbs');
+  const IMG_TYPES = { '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp', '.avif': 'image/avif' };
+  // A repo's picture lives at .thumbs/<repo>.<ext>; at most one at a time.
+  function thumbFile(owner, name) {
+    let names = [];
+    try { names = fs.readdirSync(thumbDir(owner)); } catch { return null; }
+    const f = names.find(n => path.basename(n, path.extname(n)) === name && IMG_TYPES[path.extname(n).toLowerCase()]);
+    return f ? path.join(thumbDir(owner), f) : null;
+  }
+  function writeThumb(owner, name, ext, buf) {
+    fs.mkdirSync(thumbDir(owner), { recursive: true });
+    const old = thumbFile(owner, name);
+    if (old) fs.rmSync(old, { force: true });
+    fs.writeFileSync(path.join(thumbDir(owner), name + ext), buf);
+  }
 
   let job = { running: false, phase: '', done: 0, total: 0, current: '', errors: [], startedAt: null };
 
@@ -112,10 +127,75 @@ module.exports = function mountGithubShelf(app, deps) {
     return { readme, entry, fileCount: names.length };
   }
 
+  // Picks the picture that best shows what a repo is: a screenshot if it has one, then a
+  // preview/banner/cover, then a logo or icon. SVGs are left out (they can carry script).
+  function bestImage(zip) {
+    let best = null;
+    const entries = zip.getEntries();
+    // The first picture the README shows is the one the repo itself leads with.
+    const readmeE = entries.find(e => /^[^/]+\/readme(\.md|\.markdown)?$/i.test(e.entryName));
+    if (readmeE) {
+      const text = readmeE.getData().toString('utf8');
+      const re = /!\[[^\]]*\]\(\s*<?([^)\s>]+)>?[^)]*\)|<img[^>]+src=["']([^"']+)["']/gi;
+      let m;
+      while ((m = re.exec(text))) {
+        let ref = (m[1] || m[2] || '').split(/[?#]/)[0];
+        if (!ref || /^(https?:|data:|\/\/)/i.test(ref)) continue;
+        try { ref = decodeURIComponent(ref); } catch { /* as is */ }
+        ref = path.posix.normalize(ref.replace(/^\.?\//, ''));
+        const e = entries.find(x => !x.isDirectory && x.entryName.split('/').slice(1).join('/') === ref);
+        const ext = path.extname(ref).toLowerCase();
+        if (e && IMG_TYPES[ext] && e.header.size >= 3000 && e.header.size <= 8 * 1024 * 1024) return { e, ext, score: 1000 };
+      }
+    }
+    for (const e of entries) {
+      if (e.isDirectory) continue;
+      const rel = e.entryName.split('/').slice(1).join('/');
+      const ext = path.extname(rel).toLowerCase();
+      if (!IMG_TYPES[ext]) continue;
+      const size = e.header.size;
+      if (size < 3000 || size > 8 * 1024 * 1024) continue;
+      const low = rel.toLowerCase();
+      if (/(^|\/)(node_modules|vendor|third_party|\.github|test|tests)\//.test(low)) continue;
+      const base = path.basename(low);
+      let score = 0;
+      if (/screen ?shot|screenshot|screen[-_ ]?cap|capture/.test(base)) score += 60;
+      else if (/preview|demo|hero|banner|cover|social|og[-_]?image|title|splash|showcase|promo/.test(base)) score += 45;
+      else if (/^(logo|icon|app[-_]?icon)|[-_ ]logo|[-_ ]icon/.test(base)) score += 20;
+      if (/favicon|sprite|texture|tile|button|arrow|cursor/.test(base)) score -= 40;
+      if (/(^|\/)(screenshots?|docs|images?|img|assets|media|art)\//.test(low)) score += 10;
+      score -= low.split('/').length * 3;                     // nearer the top is likelier to be the repo's own picture
+      score += Math.min(10, size / 50000);                    // bigger pictures make better cards
+      if (!best || score > best.score) best = { e, ext, score };
+    }
+    return best && best.score > -15 ? best : null;
+  }
+
+  // Gives a repo a picture, unless it already has one (or one you chose yourself).
+  // From inside the repo when it has a good one; otherwise GitHub's own preview card for it.
+  async function makeThumb(repo, fresh) {
+    const has = thumbFile(repo.owner, repo.name);
+    const src = repo.mirror && repo.mirror.thumb;
+    if (has && (src === 'custom' || !fresh)) return;
+    if (!has && src === 'none' && !fresh) return;
+    try {
+      const pick = bestImage(new AdmZip(zipPath(repo.owner, repo.name)));
+      if (pick) { writeThumb(repo.owner, repo.name, pick.ext, pick.e.getData()); repo.mirror.thumb = 'repo'; return; }
+    } catch { /* fall through to GitHub's card */ }
+    if (has && src === 'github') return;
+    try {
+      const r = await fetch(`https://opengraph.githubassets.com/1/${repo.owner}/${repo.name}`, { headers: { 'User-Agent': 'TheShelf' }, signal: AbortSignal.timeout(20000) });
+      const type = (r.headers.get('content-type') || '').toLowerCase();
+      const ext = Object.keys(IMG_TYPES).find(k => IMG_TYPES[k] === type.split(';')[0]);
+      if (r.ok && ext) { writeThumb(repo.owner, repo.name, ext, Buffer.from(await r.arrayBuffer())); repo.mirror.thumb = 'github'; return; }
+    } catch { /* offline: try again next mirror */ return; }
+    repo.mirror.thumb = 'none';
+  }
+
   async function mirrorOne(repo) {
     const file = zipPath(repo.owner, repo.name);
     const fresh = repo.mirror && repo.mirror.pushedAt === repo.pushedAt && fs.existsSync(file);
-    if (fresh) return 'same';
+    if (fresh) { await makeThumb(repo, false); return 'same'; }
     if (settings.maxRepoMB && repo.sizeKB > settings.maxRepoMB * 1024) {
       repo.mirror = { ...(repo.mirror || {}), skipped: `bigger than ${settings.maxRepoMB} MB` };
       return 'skipped';
@@ -138,7 +218,9 @@ module.exports = function mountGithubShelf(app, deps) {
     try { info = inspectZip(tmp); } catch { fs.rmSync(tmp, { force: true }); throw new Error("the download wasn't a proper zip"); }
     fs.renameSync(tmp, file);
     fs.rmSync(siteDir(repo.owner, repo.name), { recursive: true, force: true }); // re-unzipped on next Open
-    repo.mirror = { pushedAt: repo.pushedAt, mirroredAt: Date.now(), bytes: buf.length, readme: info.readme, entry: info.entry, files: info.fileCount };
+    const thumb = repo.mirror && repo.mirror.thumb;
+    repo.mirror = { pushedAt: repo.pushedAt, mirroredAt: Date.now(), bytes: buf.length, readme: info.readme, entry: info.entry, files: info.fileCount, thumb };
+    await makeThumb(repo, true);
     return 'mirrored';
   }
 
@@ -223,6 +305,13 @@ module.exports = function mountGithubShelf(app, deps) {
     return total;
   }
 
+  function thumbUrlFor(r) {
+    const f = thumbFile(r.owner, r.name);
+    if (!f) return null;
+    let v = 0; try { v = Math.round(fs.statSync(f).mtimeMs); } catch { /* gone */ }
+    return `/api/github/thumb/${encodeURIComponent(r.owner)}/${encodeURIComponent(r.name)}?v=${v}`;
+  }
+
   // ---- API ----
   app.get('/api/github', (req, res) => {
     const repos = catalog.repos.map(r => {
@@ -236,6 +325,8 @@ module.exports = function mountGithubShelf(app, deps) {
         mirroredAt: has ? r.mirror.mirroredAt : null,
         bytes: has ? r.mirror.bytes : 0, sizeLabel: has ? humanSize(r.mirror.bytes) : '',
         hasReadme: has && !!r.mirror.readme,
+        thumbUrl: thumbUrlFor(r),
+        thumbSource: r.mirror && r.mirror.thumb || null,
         openUrl: has && r.mirror.entry ? `/github-mirror/${encodeURIComponent(r.owner)}/${encodeURIComponent(r.name)}/${r.mirror.entry.split('/').map(encodeURIComponent).join('/')}` : null,
         zipUrl: has ? `/api/github/zip/${encodeURIComponent(r.owner)}/${encodeURIComponent(r.name)}` : null,
         error: r.mirror && r.mirror.error || null,
@@ -283,6 +374,41 @@ module.exports = function mountGithubShelf(app, deps) {
     if (!safeName(owner) || !safeName(name)) return null;
     return catalog.repos.find(r => keyOf(r.owner, r.name) === keyOf(owner, name)) || null;
   }
+
+  app.get('/api/github/thumb/:owner/:repo', (req, res) => {
+    const r = findRepo(req.params.owner, req.params.repo);
+    const f = r && thumbFile(r.owner, r.name);
+    if (!f) return res.status(404).end();
+    res.setHeader('Content-Type', IMG_TYPES[path.extname(f).toLowerCase()]);
+    res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');   // the ?v= changes when the picture does
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    fs.createReadStream(f).pipe(res);
+  });
+
+  // Your own picture for a repo (drop one on its card). Sent as the raw image bytes.
+  app.put('/api/github/thumb/:owner/:repo', require('express').raw({ type: 'image/*', limit: '15mb' }), (req, res) => {
+    const r = findRepo(req.params.owner, req.params.repo);
+    if (!r) return res.status(404).json({ error: 'No such repo on the GitHub Shelf.' });
+    const type = String(req.headers['content-type'] || '').split(';')[0].toLowerCase();
+    const ext = Object.keys(IMG_TYPES).find(k => IMG_TYPES[k] === type);
+    if (!ext || !Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'That needs to be a PNG, JPG, GIF, WebP or AVIF picture.' });
+    writeThumb(r.owner, r.name, ext, req.body);
+    r.mirror = { ...(r.mirror || {}), thumb: 'custom' };
+    saveCatalog();
+    res.json({ ok: true, thumbUrl: thumbUrlFor(r) });
+  });
+
+  // Puts back the automatic picture.
+  app.delete('/api/github/thumb/:owner/:repo', async (req, res) => {
+    const r = findRepo(req.params.owner, req.params.repo);
+    if (!r) return res.status(404).json({ error: 'No such repo on the GitHub Shelf.' });
+    const f = thumbFile(r.owner, r.name);
+    if (f) fs.rmSync(f, { force: true });
+    r.mirror = { ...(r.mirror || {}), thumb: null };
+    if (r.mirror.mirroredAt && fs.existsSync(zipPath(r.owner, r.name))) await makeThumb(r, true);
+    saveCatalog();
+    res.json({ ok: true, thumbUrl: thumbUrlFor(r) });
+  });
 
   app.get('/api/github/zip/:owner/:repo', (req, res) => {
     const r = findRepo(req.params.owner, req.params.repo);
