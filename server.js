@@ -1288,6 +1288,7 @@ function isProtectedReadPath(reqPath) {
   if (reqPath.startsWith('/play/')) return true;
   if (reqPath.startsWith('/data-files/')) return true;
   if (reqPath.startsWith('/bigfiles-dl/')) return true;
+  if (reqPath.startsWith('/github-mirror/')) return true;
   return false;
 }
 app.use((req, res, next) => {
@@ -5267,7 +5268,7 @@ app.post('/api/app/update', async (req, res) => {
       const rel = e.entryName.split('/').slice(1).join('/');          // drop "the-shelf-<sha>/"
       if (!rel || e.isDirectory) continue;
       const top = rel.split('/')[0];
-      if (['shared', 'data', 'node_modules', '.git'].includes(top)) continue;
+      if (['shared', 'data', 'node_modules', '.git', 'github-mirror', 'bigfiles'].includes(top)) continue;
       const dest = path.join(__dirname, ...rel.split('/'));
       if (!dest.startsWith(__dirname + path.sep)) continue;
       fs.mkdirSync(path.dirname(dest), { recursive: true });
@@ -5299,6 +5300,12 @@ app.post('/api/app/update', async (req, res) => {
     updating = false;
     if (!res.headersSent) res.status(500).json({ error: `Update failed: ${String(err.message).replace(/\.+$/, '')}. Nothing was restarted.` });
   }
+});
+
+// GitHub Shelf: a local, offline mirror of every repo on your GitHub account(s) -- see github-shelf.js.
+require('./github-shelf')(app, {
+  appRoot: __dirname, dataRoot: DATA_ROOT, isLocalRequest, humanSize, describeFetchError,
+  githubApi: GITHUB_API, githubCodeload: GITHUB_CODELOAD
 });
 
 // Songs shrunk to Opus used to sit on Music next to the MP3s: they live on the Opus shelf now, with their

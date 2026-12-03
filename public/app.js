@@ -68,7 +68,8 @@ const TOOLS = [
   { key: 'bigfiles', label: 'Big Transfer', color: 'var(--coral)' },
   { key: 'ai', label: 'AI', color: 'var(--cat-Books)' },
   { key: 'mesh', label: 'Meshed Comms', color: '#E2725B' },
-  { key: 'tidysuite', label: 'Tidy Suite', color: '#3FA796' }
+  { key: 'tidysuite', label: 'Tidy Suite', color: '#3FA796' },
+  { key: 'github', label: 'GitHub Shelf', color: '#8E7CF0' }
 ];
 const TOOL_LABELS = Object.fromEntries(TOOLS.map(t => [t.key, t.label]));
 
@@ -309,6 +310,7 @@ async function selectTool(key) {
   else if (key === 'bigfiles') loadBigfilesView();
   else if (key === 'tidysuite') loadTidySuiteView();
   else if (key === 'mesh' && window.loadMeshView) window.loadMeshView();
+  else if (key === 'github' && window.loadGithubView) window.loadGithubView();
 }
 
 // ---------- Tidy Suite ----------

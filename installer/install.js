@@ -41,7 +41,7 @@ function defaultInstallPath() {
 // update the app code never touches the user's own files/notes/drawings.
 function copyApp(installPath) {
   fs.mkdirSync(installPath, { recursive: true });
-  const preserve = ['shared', 'data'].filter(name => fs.existsSync(path.join(installPath, name)));
+  const preserve = ['shared', 'data', 'github-mirror'].filter(name => fs.existsSync(path.join(installPath, name)));
 
   fs.cpSync(APP_SOURCE, installPath, {
     recursive: true,

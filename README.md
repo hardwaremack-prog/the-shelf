@@ -438,6 +438,20 @@ remember (except the draw pad, which has its own Save so you control when a draw
   **All Tidy Suite apps** to go back, or **Open in new tab** to give it the whole window.
   Anyone on the network gets this tab. Each person's suite work is saved in the browser they
   use it in — use **Snug** to make a backup file or move work to another device.
+- **GitHub Shelf**: every repo on your GitHub account(s), mirrored onto this Shelf so they're
+  all still here with no internet. Click **Mirror now** and The Shelf lists every repo on the
+  accounts in its settings (hardwaremack-prog and CharlesPhillips3 to start with) and
+  downloads each one as a .zip into the `github-mirror` folder next to The Shelf. After that it
+  only downloads a repo again when it has changed on GitHub, and it checks on its own every 6
+  hours (turn that off in **Settings**). Each repo gets a card: what it is, its language, when
+  it last changed, and whether the copy here is up to date. **Open** runs repos that are web
+  apps (an `index.html`) straight from the mirror; **README** reads the repo's README;
+  **.zip** downloads the mirrored copy; **GitHub ↗** and **Live ↗** go to the real thing
+  online. Filter by name, show only the ones that open in the browser, or only ones that need
+  attention. Repos deleted from GitHub keep their mirrored copy, marked as gone. In
+  **Settings** (host computer only) you can change the accounts, skip very big repos, include
+  forks, and add a GitHub token — only needed for private repos, or if GitHub says this
+  network is asking too often. The token stays on the host and is never shown to anyone.
 
 ### Accounts & access control
 
