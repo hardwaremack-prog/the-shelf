@@ -448,7 +448,11 @@ remember (except the draw pad, which has its own Save so you control when a draw
   apps (an `index.html`) straight from the mirror; **README** reads the repo's README;
   **.zip** downloads the mirrored copy; **GitHub ↗** and **Live ↗** go to the real thing
   online. Filter by name, show only the ones that open in the browser, or only ones that need
-  attention. Repos deleted from GitHub keep their mirrored copy, marked as gone. In
+  attention. Repos deleted from GitHub keep their mirrored copy, marked as gone.
+  Each card gets a picture: the first picture the repo's README shows, or else the best
+  screenshot, banner or logo inside the repo, or else GitHub's own preview card for it. To use
+  your own, drop a picture onto the card (or click the small picture button on it); click it
+  again to go back to the automatic one. In
   **Settings** (host computer only) you can change the accounts, skip very big repos, include
   forks, and add a GitHub token — only needed for private repos, or if GitHub says this
   network is asking too often. The token stays on the host and is never shown to anyone.
